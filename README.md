@@ -1,6 +1,6 @@
 # web-analytics-sdk
 
-Counts page views, clicks and scroll depth on a website without cookies, without a device fingerprint and without user ids. No dependencies, and the script tag costs less than 3,000 bytes gzipped (a test fails when it gets bigger).
+Counts page views, clicks and scroll depth on a website without cookies, without a device fingerprint and without user ids. No dependencies, and the script tag costs less than 3 KB gzipped (a test fails when it gets bigger).
 
 An analytics script rarely collects personal data on purpose. It leaks in: a password-reset token in the URL, an e-mail address in a page title, a search term in the referrer, a login cookie that travels with the request. Closing those leaks is most of the work here.
 
@@ -10,7 +10,7 @@ An analytics script rarely collects personal data on purpose. It leaks in: a pas
 |---|---|
 | URL | Origin and path. Query and `#fragment` are removed, except parameters you list. |
 | Referrer | For other sites only the origin. |
-| Texts (title, event names, properties, path) | E-mail addresses become `[email]`. Phone numbers with `+` and numbers of 13 digits or more (cards, national ids) become `[number]`. Cut at 200 characters. |
+| Texts (title, event names, properties, path) | E-mail addresses become `[email]`. Phone numbers with `+` and numbers of 13 digits or more (cards, national ids) become `[number]`, unless they are part of a longer code with letters. Cut at 200 characters. |
 | Properties | Text, numbers and booleans. Objects and arrays are left out, because nobody checks what is inside. |
 | Clicks | The `data-track` attributes, never the text of an element or the value of a field. |
 | Request | `credentials: 'omit'` and no `Referer`. This is why it uses `fetch` with `keepalive` and not `navigator.sendBeacon`, which always sends the cookies of the endpoint. |
@@ -72,11 +72,13 @@ Open http://localhost:4310, click through the teas, then look at http://localhos
 
 **`scroll_depth`** with `depth`, each mark once per page view.
 
-Vue Router and React Router need no integration. Call `trackPageView` from a router hook if you use hash URLs or want to pass a title; the automatic event and yours are counted as one view.
+Vue Router and React Router need no integration while they use ordinary paths. If you want to pass a title of your own, call `trackPageView` from a router hook; the automatic event and yours are counted as one view.
 
 ```ts
-router.afterEach((to) => Analytics.trackPageView(to.fullPath, to.meta.title as string))
+router.afterEach((to) => Analytics.trackPageView(location.href, to.meta.title as string))
 ```
+
+With hash URLs (`/#/teas`) switch the automatic views off, `autoTrack: { pageViews: false }`, and report `to.fullPath` instead of `location.href`.
 
 ## API
 
@@ -87,7 +89,7 @@ router.afterEach((to) => Analytics.trackPageView(to.fullPath, to.meta.title as s
 | `trackPageView(url, title?)` | Page view by hand |
 | `setContext(props)` | Goes with every following event, for example `{ plan: 'pro' }` |
 | `flush()` | Sends now |
-| `disable()` / `enable()` | The visitor's choice. Kept in `localStorage`, holds for all tabs. `disable()` also deletes the session id and what waits. |
+| `disable()` / `enable()` | The visitor's choice. Kept in `localStorage`, holds for all tabs of the same origin. `disable()` also deletes the session id and what waits. |
 
 More options for `init`:
 
@@ -122,9 +124,10 @@ A POST with JSON in the body. The content type is `text/plain`, because `applica
 }
 ```
 
-- No answer, 408, 425, 429 and 5xx: the batch is sent again with the same `batch_id`, after a pause that doubles up to 5 minutes, or after `Retry-After`. Store a `batch_id` once.
+- An endpoint on another origin has to answer with `Access-Control-Allow-Origin`. Otherwise the browser hides the answer, and to the SDK that looks like no answer.
+- No answer, 408, 425, 429 and 5xx: the batch is sent again with the same `batch_id`, after a pause that doubles up to 5 minutes, or after `Retry-After` (at most a day; it needs `Access-Control-Expose-Headers`). Store a `batch_id` once.
 - Any other 4xx: the batch is thrown away.
-- `dropped` tells you how many events were lost in the page since the last batch: refused ones, and the oldest when more than 1,000 wait.
+- `dropped` tells you how many events were lost in the page since the last batch: refused ones, and the oldest when more than 1,000 events or 20 failed batches wait.
 - `sent_at` comes from the same clock as the timestamps, so you can correct a wrong clock.
 
 `collector/` does all this in one file with Node's built-in SQLite, and cleans the data a second time, because anybody can send to a public address. It writes down neither IP address nor user agent. It has no rate limit and no login: treat it as a starting point, not as a finished service.

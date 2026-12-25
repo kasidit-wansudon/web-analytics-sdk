@@ -101,6 +101,7 @@ export function createCollector({ file, apps, keepParams }: CollectorOptions) {
       response.writeHead(204).end()
     } catch (error) {
       const refused = error instanceof Refused ? error : undefined
+      if (!refused && !request.complete) return // the sender hung up
       if (!refused) console.error(error)
       // 503 and not 500: the batch is fine, the page should bring it again
       response.writeHead(refused?.status ?? 503, refused ? {} : { 'Retry-After': '30' })

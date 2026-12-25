@@ -12,6 +12,10 @@ test('personal data in text is replaced', () => {
     ['paid with 4111 1111 1111 1111', 'paid with [number]'],
     ['id 1-2345-67890-12-3', 'id [number]'],
     ['call +66 81 234 5678', 'call [number]'],
+    ['call +1 (555) 123-4567.', 'call [number].'],
+    ['call +1.555.123.4567', 'call [number]'],
+    ["o'brien@example.com wrote", '[email] wrote'],
+    ['card_4111111111111111', 'card_[number]'],
   ] as const) {
     assert.equal(scrubText(text), clean)
   }
@@ -41,6 +45,24 @@ test('a URL keeps the path and the parameters on the list, nothing else', () => 
   assert.equal(cleanUrl(href, HERE, { keepParams: ['utm_source', 'utm_medium'] }), 'https://shop.example/u/[email]/orders?utm_source=news')
   assert.equal(cleanUrl('/a?ref=ann@example.com', HERE, { keepParams: ['ref'] }), 'https://shop.example/a?ref=%5Bemail%5D')
   assert.equal(cleanUrl('/u/ann%2540example.com', HERE), 'https://shop.example/u/[email]')
+  assert.equal(cleanUrl('/call/+66 81 234 5678', HERE), 'https://shop.example/call/[number]')
+  assert.equal(cleanUrl('/pay/4111 1111 1111 1111', HERE), 'https://shop.example/pay/[number]')
+})
+
+test('a long list of addresses leaves no half address at the end', () => {
+  const text = scrubText(Array(100).fill('firstname.lastname.with.a.long.tail@department.example.com').join(' '))
+  assert.equal(text.replaceAll('[email]', '').trim(), '')
+})
+
+test('a hostile address cannot freeze the page of the visitor who opens it, or the collector', () => {
+  const started = performance.now()
+  for (const part of ['%40', '%2540', 'a', '@', 'a@', 'a@.', 'a%40.', '.', '1 ', '%201', '+1', '+1(']) {
+    const text = part.repeat(20_000 / part.length)
+    scrubText(text, 1000)
+    scrubText(`${text}!`, 1000)
+  }
+  const took = performance.now() - started
+  assert.ok(took < 3000, `${took} ms`)
 })
 
 test('cleanPath decides about the path, and hides it when it fails', () => {
@@ -118,6 +140,14 @@ for (const [name, value] of [
     assert.deepEqual(page.names(), ['page_view'])
   })
 }
+
+test('respectSignals: false counts them all the same', async () => {
+  const page = openPage()
+  Object.defineProperty(page.win.navigator, 'doNotTrack', { value: '1' })
+  page.start({ respectSignals: false })
+  await wait(5000)
+  assert.deepEqual(page.names(), ['page_view'])
+})
 
 test('disable() throws away what waits, forgets the visit and lasts', async () => {
   const page = openPage()

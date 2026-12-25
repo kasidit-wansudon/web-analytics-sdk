@@ -78,6 +78,34 @@ test('Retry-After is respected', async () => {
   assert.equal(page.sent.length, 2)
 })
 
+test('Retry-After also counts when the timer for new events is already running', async () => {
+  const page = openPage()
+  page.answers.push({ status: 429, retryAfter: '120' })
+  page.start({ ...quiet, batchSize: 1, batchInterval: 1000 })
+  page.analytics.track('a')
+  await wait(0)
+  await wait(119_999)
+  assert.equal(page.sent.length, 1)
+  await wait(1)
+  assert.equal(page.sent.length, 2)
+})
+
+test('Retry-After may be a date, and a huge one does not overflow the timer', async () => {
+  const page = openPage()
+  page.answers.push({ status: 503, retryAfter: 'Sat, 11 Apr 2026 10:10:01 GMT' }, { status: 503, retryAfter: '99999999' })
+  page.start({ ...quiet, batchInterval: 1000 })
+  page.analytics.track('a')
+  await wait(1000)
+  await wait(599_999)
+  assert.equal(page.sent.length, 1)
+  await wait(1)
+  assert.equal(page.sent.length, 2)
+  await wait(24 * 3_600_000 - 1) // real browsers fire at once when a timer is longer than 2^31 ms
+  assert.equal(page.sent.length, 2)
+  await wait(1)
+  assert.equal(page.sent.length, 3)
+})
+
 test('a batch the server refuses is given up, reported and does not block the next one', async () => {
   const page = openPage()
   page.answers.push(400)
@@ -200,7 +228,8 @@ test('nothing thrown inside reaches the page, but a missing endpoint does', asyn
   }
   page.analytics.track('a', trap)
   page.analytics.trackPageView('http://[broken')
-  assert.equal(warn.mock.callCount(), 2)
+  page.analytics.track('') // the endpoint would refuse the whole batch because of it
+  assert.equal(warn.mock.callCount(), 3)
   page.analytics.track('b')
   await wait(5000)
   assert.deepEqual(page.names(), ['b'])

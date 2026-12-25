@@ -68,6 +68,7 @@ export function createAnalytics(win = globalThis.window as Window & typeof globa
     }
 
   function record(event: string, props: Props) {
+    if (!event) throw new TypeError('an event needs a name')
     const properties = cleanProps({ ...context, ...props })
     outbox!.add(
       {
@@ -79,6 +80,11 @@ export function createAnalytics(win = globalThis.window as Window & typeof globa
       config!.session === false ? undefined : visit.id(),
     )
     return properties
+  }
+
+  function forgetPage() {
+    address = page = ''
+    untitled = undefined
   }
 
   /**
@@ -93,8 +99,10 @@ export function createAnalytics(win = globalThis.window as Window & typeof globa
     const url = cleanUrl(href, win.location.href, config)
     if (url === page && !again) {
       // The automatic view and the router hook report the same page: one view, best title.
-      if (title && untitled) untitled.title = scrubText(title)
-      if (title) untitled = undefined
+      if (title) {
+        if (untitled) untitled.title = scrubText(title)
+        untitled = undefined
+      }
       return
     }
     fillTitle()
@@ -133,12 +141,10 @@ export function createAnalytics(win = globalThis.window as Window & typeof globa
       stop?.abort()
       outbox?.leave()
       resetScroll = () => {}
-      address = page = ''
-      untitled = undefined
+      forgetPage()
       config = options
       outbox = createOutbox(win, {
-        endpoint: options.endpoint,
-        appId: options.appId,
+        ...options,
         batchSize: Math.min(Math.max(options.batchSize ?? 10, 1), 100),
         batchInterval: Math.max(options.batchInterval ?? 5000, 250),
         allowed,
@@ -166,8 +172,7 @@ export function createAnalytics(win = globalThis.window as Window & typeof globa
       choice.set('off')
       outbox?.clear()
       visit.forget()
-      address = page = ''
-      untitled = undefined
+      forgetPage()
     },
     enable() {
       choice.set('on')

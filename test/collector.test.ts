@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import type { AddressInfo } from 'node:net'
+import { once } from 'node:events'
+import { connect, type AddressInfo } from 'node:net'
 import { after, beforeEach, test } from 'node:test'
 import { createCollector } from '../collector/collector.ts'
 
@@ -66,13 +67,24 @@ test('a wrong clock in the browser is corrected', async () => {
   assert.ok(Math.abs(Date.now() - 60_000 - stored) < 5000)
 })
 
+test('nobody can write into last month, and batch ids are kept for two days only', async () => {
+  const days = 86_400_000
+  collector!.db.exec(`INSERT INTO batches VALUES ('old', ${Date.now() - 3 * days}), ('recent', ${Date.now() - days})`)
+  await post(batch({ events: [event({ timestamp: new Date(Date.now() - 30 * days).toISOString() })] }))
+  const stored = Date.parse(collector!.events('shop')[0]!.occurred_at as string)
+  assert.ok(Math.abs(Date.now() - days - stored) < 5000)
+  const ids = collector!.db.prepare('SELECT id FROM batches ORDER BY id').all().map(({ id }) => id)
+  assert.deepEqual(ids, ['b1', 'recent'])
+})
+
 test('what the SDK would have cleaned is cleaned here too', async () => {
   await post(
     batch({
-      events: [event({ url: `${SHOP}/u/ann@example.com?token=1`, properties: { note: 'ann@example.com', deep: { a: 1 } } })],
+      events: [event({ event: 'ann@example.com came', url: `${SHOP}/u/ann@example.com?token=1`, properties: { note: 'ann@example.com', deep: { a: 1 } } })],
     }),
   )
   const [row] = collector!.events('shop')
+  assert.equal(row!.event, '[email] came')
   assert.equal(row!.url, `${SHOP}/u/[email]`)
   assert.equal(row!.properties, '{"note":"[email]"}')
 })
@@ -96,11 +108,25 @@ test('bad requests are refused with a status the SDK does not repeat', async () 
   assert.equal(collector!.events('shop').length, 0)
 })
 
-test('a body without end is cut off', async () => {
-  const endless = new ReadableStream({ pull: (controller) => controller.enqueue(new Uint8Array(65_536)) })
+test('a body that does not end is cut off', async () => {
+  let pieces = 0
+  const endless = new ReadableStream({
+    pull: (controller) => (++pieces > 1000 ? controller.close() : controller.enqueue(new Uint8Array(65_536))),
+  })
   const init = { method: 'POST', headers: { Origin: SHOP }, body: endless, duplex: 'half' }
   const answer = await fetch(address, init as RequestInit).catch(() => 'cut off')
   assert.ok(answer === 'cut off' || (answer as Response).status === 413)
+  assert.ok(pieces < 500, `the sender got rid of ${pieces} pieces`)
+})
+
+test('a sender that hangs up half way is no alarm', async (t) => {
+  const alarm = t.mock.method(console, 'error', () => {})
+  const socket = connect(Number(new URL(address).port), '127.0.0.1')
+  socket.write(`POST /collect HTTP/1.1\r\nHost: x\r\nOrigin: ${SHOP}\r\nContent-Length: 1000\r\n\r\n{"app_id"`)
+  await once(collector!.server, 'request')
+  socket.destroy()
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(alarm.mock.callCount(), 0)
 })
 
 test('a database that fails is a reason to try again, not to give up', async (t) => {

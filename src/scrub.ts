@@ -14,16 +14,19 @@ const TEXT = 200
 const URL_LENGTH = 1000
 const MAX_PROPS = 30
 
+// Anybody can choose the address of a page, so none of these may get slow on a hostile text: each run of
+// characters is tried once, from its start, and the part behind the @ has a limit.
 // john@example.com, also as john%40example.com
-const EMAIL = /[^\s@/?&=#"'<>(),;:]+(?:@|%(?:25)*40)[^\s@/?&=#"'<>(),;:]+\.[^\s@/?&=#"'<>(),;:.]{2,}/g
+const EMAIL =
+  /(?<![^\s@/?&=#"<>(),;:])[^\s@/?&=#"<>(),;:]+(?:@|%(?:25)*40)[^\s@/?&=#"<>(),;:]{1,250}\.[^\s@/?&=#"<>(),;:.]{2,}/g
 // 13 digits or more: payment cards, national ids. Spaces and dashes between them do not help.
-const LONG_NUMBER = /(?<!\w)\d(?:[ -]?\d){12,}(?!\w)/g
-// +66 81 234 5678
-const PHONE = /(?:\+|%2B)\d(?:[ -]?\d){7,14}(?!\w)/gi
+const LONG_NUMBER = /(?<![a-z\d])\d(?:(?:[ -]|%20)?\d){12,}(?![a-z\d])/gi
+// +66 81 234 5678, +1 (555) 123-4567
+const PHONE = /(?:\+|%2B)\d(?:(?:[ ().-]|%20){0,3}\d){7,14}(?![a-z\d])/gi
 
 export function scrubText(text: string, length = TEXT): string {
   return text
-    .slice(0, length * 4)
+    .slice(0, length * 20) // far behind the final cut, so that no half address is left before it
     .replace(EMAIL, '[email]')
     .replace(PHONE, '[number]')
     .replace(LONG_NUMBER, '[number]')

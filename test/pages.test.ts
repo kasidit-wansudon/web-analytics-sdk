@@ -135,6 +135,12 @@ test('a second init() replaces the first one', async () => {
   await wait(5000)
   assert.deepEqual(page.names(), ['page_view', 'page_view', 'buy'])
   assert.deepEqual(page.sent.map(({ payload }) => payload.app_id), ['new'])
+
+  page.start({ autoTrack: { pageViews: false } })
+  page.sent.length = 0
+  page.win.history.pushState(null, '', '/about')
+  await wait(5000)
+  assert.equal(page.sent.length, 0)
 })
 
 test('clicks: name and properties come from the attributes, never from the content', async () => {

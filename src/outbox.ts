@@ -25,11 +25,8 @@ interface Waiting {
 }
 
 interface Batch {
-  id: string
-  visit: string | undefined
-  dropped: number
+  payload: Omit<Payload, 'sent_at'>
   bytes: number
-  events: AnalyticsEvent[]
 }
 
 export interface OutboxOptions {
@@ -49,6 +46,8 @@ const MAX_WAITING = 1000
 const MAX_FAILED = 20
 const TIMEOUT = 20_000
 const LONGEST_PAUSE = 5 * 60_000
+// Also keeps setTimeout away from its limit of 2^31 ms, behind which it fires at once.
+const DAY = 24 * 3_600_000
 
 /** Holds events, sends them in batches and keeps a batch, with its id, until the server has answered. */
 export function createOutbox(win: Window & typeof globalThis, options: OutboxOptions) {
@@ -75,19 +74,19 @@ export function createOutbox(win: Window & typeof globalThis, options: OutboxOpt
     timer = undefined
   }
 
-  function lose(batch: Batch) {
-    dropped += batch.events.length + batch.dropped
+  function lose({ payload }: Batch) {
+    dropped += payload.events.length + payload.dropped
   }
 
   function wake(after: number) {
     timer ??= win.setTimeout(() => {
       timer = undefined
       void flush()
-    }, after)
+    }, Math.min(after, DAY))
   }
 
   function add(event: AnalyticsEvent, visit: string | undefined) {
-    waiting.push({ event, visit, bytes: new TextEncoder().encode(JSON.stringify(event)).length })
+    waiting.push({ event, visit, bytes: new Blob([JSON.stringify(event)]).size })
     if (waiting.length > MAX_WAITING) {
       waiting.shift()
       dropped++
@@ -109,22 +108,16 @@ export function createOutbox(win: Window & typeof globalThis, options: OutboxOpt
       count++
     }
     if (!count) return
-    const batch = { id: randomId(), visit, bytes, dropped, events: waiting.splice(0, count).map((item) => item.event) }
+    const events = waiting.splice(0, count).map(({ event }) => event)
+    const payload = { app_id: options.appId, batch_id: randomId(), session_id: visit, dropped, events }
     dropped = 0
-    return batch
+    return { payload, bytes }
   }
 
   /** Resolves to true when the server is done with the batch, whether it liked it or not. */
   async function send(batch: Batch): Promise<boolean> {
     const born = generation
-    const payload: Payload = {
-      app_id: options.appId,
-      batch_id: batch.id,
-      session_id: batch.visit,
-      sent_at: new Date().toISOString(),
-      dropped: batch.dropped,
-      events: batch.events,
-    }
+    const payload: Payload = { ...batch.payload, sent_at: new Date().toISOString() }
     const abort = new win.AbortController()
     const deadline = win.setTimeout(() => abort.abort(), TIMEOUT)
     let status = 0 // no answer: offline, blocked or timed out
@@ -142,27 +135,26 @@ export function createOutbox(win: Window & typeof globalThis, options: OutboxOpt
         signal: abort.signal,
       })
       status = response.status
-      retryAfter = Number(response.headers.get('Retry-After')) * 1000 || 0
+      const header = response.headers.get('Retry-After')! // seconds or a date
+      retryAfter = Number(header) * 1000 || Date.parse(header) - Date.now() || 0
     } catch {}
     win.clearTimeout(deadline)
     flying -= batch.bytes
     if (born !== generation) return true // opted out in the meantime
 
-    if (status >= 200 && status < 300) {
-      failures = 0
-      return true
-    }
-    if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
+    if (status >= 200 && status < 300) failures = 0
+    else if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
       lose(batch) // sending the same thing again will not help
-      return true
+    } else {
+      failed.push(batch)
+      if (failed.length > MAX_FAILED) lose(failed.shift()!)
+      failures++
+      const pause = Math.min(options.batchInterval * 2 ** failures, LONGEST_PAUSE)
+      sleep()
+      wake(Math.max(retryAfter, pause * (0.5 + Math.random() / 2)))
+      return false
     }
-    failed.push(batch)
-    if (failed.length > MAX_FAILED) lose(failed.shift()!)
-    failures++
-    const pause = Math.min(options.batchInterval * 2 ** failures, LONGEST_PAUSE)
-    sleep()
-    wake(Math.max(retryAfter, pause * (0.5 + Math.random() / 2)))
-    return false
+    return true
   }
 
   function ready(): boolean {
