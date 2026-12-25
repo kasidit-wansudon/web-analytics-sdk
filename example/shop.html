@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Tea shop</title>
+  <style>
+    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui; color: #222; }
+    nav { display: flex; gap: 1rem; position: sticky; top: 0; padding: 0.75rem 0; background: #fff; }
+    article { min-height: 220vh; background: linear-gradient(#fff, #dfeadb); }
+  </style>
+
+  <nav>
+    <a href="/">All teas</a>
+    <a href="/tea/sencha?ref=mail&amp;customer=ann@example.com">Sencha</a>
+    <a href="/tea/oolong">Oolong</a>
+    <a href="/about" data-full-load>About</a>
+    <a href="/report" data-full-load>Report</a>
+  </nav>
+  <main></main>
+
+  <script src="/analytics.min.js"></script>
+  <script>
+    Analytics.init({
+      endpoint: '%COLLECTOR%/collect',
+      appId: 'tea-shop',
+      autoTrack: { pageViews: true, clicks: true, scrollDepth: true },
+      batchInterval: 1000,
+    })
+  </script>
+
+  <script>
+    // A router in a few lines. It does not know about the analytics.
+    const main = document.querySelector('main')
+
+    function render() {
+      const tea = location.pathname.match(/^\/tea\/(\w+)$/)?.[1]
+      const name = tea ? tea[0].toUpperCase() + tea.slice(1) : location.pathname === '/about' ? 'About us' : 'All teas'
+      document.title = `${name} · Tea shop`
+      main.innerHTML = `
+        <h1>${name}</h1>
+        ${tea ? `<button data-track="add_to_cart" data-track-product-id="${tea}">Add to cart</button>` : ''}
+        <button id="opt-out">Do not count me</button>
+        <article></article>`
+      document.querySelector('#opt-out').onclick = () => Analytics.disable()
+      scrollTo(0, 0)
+    }
+
+    document.querySelector('nav').addEventListener('click', (event) => {
+      const link = event.target.closest('a:not([data-full-load])')
+      if (!link) return
+      event.preventDefault()
+      history.pushState(null, '', link.href)
+      render()
+    })
+    addEventListener('popstate', render)
+    render()
+  </script>
+</html>
