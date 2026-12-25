@@ -1,39 +1,32 @@
 # web-analytics-sdk
 
-Lightweight, privacy-first client-side analytics SDK. No cookies, no PII, GDPR-friendly. Auto-tracks page views, clicks, and scroll depth. Batch sends via Beacon API.
+Counts page views, clicks and scroll depth on a website without cookies, without a device fingerprint and without user ids. No dependencies, and the script tag costs less than 3,000 bytes gzipped (a test fails when it gets bigger).
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://typescriptlang.org)
-[![Size](https://img.shields.io/badge/minzipped-<3kb-green)](https://bundlephobia.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+An analytics script rarely collects personal data on purpose. It leaks in: a password-reset token in the URL, an e-mail address in a page title, a search term in the referrer, a login cookie that travels with the request. Closing those leaks is most of the work here.
 
-## Features
+## What leaves the browser
 
-- Zero cookies: session via `sessionStorage`, no localStorage PII
-- Auto-track: page views, clicks (`data-track`), scroll depth
-- SPA-aware: Vue Router and React Router integration
-- Custom events: `analytics.track(event, props)`
-- Batch sending with Beacon API (no blocking requests)
-- Privacy-safe device fingerprint (screen size + UA hash only)
-- Queue failed events and retry
-- TypeScript types included
-- < 3KB minzipped
+| | |
+|---|---|
+| URL | Origin and path. Query and `#fragment` are removed, except parameters you list. |
+| Referrer | For other sites only the origin. |
+| Texts (title, event names, properties, path) | E-mail addresses become `[email]`. Phone numbers with `+` and numbers of 13 digits or more (cards, national ids) become `[number]`. Cut at 200 characters. |
+| Properties | Text, numbers and booleans. Objects and arrays are left out, because nobody checks what is inside. |
+| Clicks | The `data-track` attributes, never the text of an element or the value of a field. |
+| Request | `credentials: 'omit'` and no `Referer`. This is why it uses `fetch` with `keepalive` and not `navigator.sendBeacon`, which always sends the cookies of the endpoint. |
+| Session id | Random, kept in `sessionStorage`, replaced after 30 minutes without an event. `session: false` sends none and stores nothing. |
 
-## Installation
+Browsers that send Global Privacy Control or Do Not Track are not counted, unless the visitor agrees and you call `enable()`.
+
+## Install
+
+The package is not on npm. npm builds it from this repository, which needs Node 22.18 or newer:
 
 ```bash
-npm install @kasidit/web-analytics-sdk
+npm install github:kasidit-wansudon/web-analytics-sdk
 ```
 
-Or via CDN:
-
-```html
-<script src="https://cdn.example.com/analytics.min.js"></script>
-<script>Analytics.init({ endpoint: 'https://analytics.example.com/collect' })</script>
-```
-
-## Quick Start
-
-```typescript
+```ts
 import Analytics from '@kasidit/web-analytics-sdk'
 
 Analytics.init({
@@ -41,142 +34,119 @@ Analytics.init({
   appId: 'my-app',
   autoTrack: {
     pageViews: true,
-    clicks: true,         // elements with data-track attribute
-    scrollDepth: true,    // track 25%, 50%, 75%, 100%
+    clicks: true, // elements with a data-track attribute
+    scrollDepth: true, // 25, 50, 75 and 100 %
   },
   batchSize: 10,
-  batchInterval: 5000,    // ms: flush every 5 seconds
+  batchInterval: 5000, // milliseconds
 })
+
+Analytics.track('purchase', { amount: 99.99, currency: 'USD' })
 ```
 
-## Auto-Tracked Events
+Without a bundler, copy `dist/analytics.min.js` to your site. It sets `window.Analytics`.
 
-### Page View
+## Try it
 
-Fires on every page load and SPA route change.
+A small tea shop and a collector, on two ports, so that the browser treats them as different sites:
 
-```json
-{
-  "event": "page_view",
-  "url": "https://example.com/products",
-  "referrer": "https://google.com",
-  "title": "Products — My Shop"
-}
+```bash
+git clone https://github.com/kasidit-wansudon/web-analytics-sdk
+cd web-analytics-sdk
+npm install
+npm run example
 ```
 
-### Click Tracking
+Open http://localhost:4310, click through the teas, then look at http://localhost:4310/report. The link to Sencha contains an e-mail address; the report does not.
+
+## Automatic events
+
+**`page_view`** with `title` and `referrer`. Fires on load, when a router changes the path, and when the back button brings a page out of the browser's cache. A change of only the query or the hash is not a view. A page that the browser loads in advance counts when it is shown.
+
+**Clicks.** The attribute names the event, further attributes become properties:
 
 ```html
-<!-- Add data-track attribute to any element -->
-<button data-track="add_to_cart" data-track-product-id="123">
-  Add to Cart
-</button>
+<button data-track="add_to_cart" data-track-product-id="123">Add to Cart</button>
+<!-- { "event": "add_to_cart", "properties": { "product_id": "123" } } -->
 ```
 
-```json
-{
-  "event": "add_to_cart",
-  "properties": { "product_id": "123" }
-}
+**`scroll_depth`** with `depth`, each mark once per page view.
+
+Vue Router and React Router need no integration. Call `trackPageView` from a router hook if you use hash URLs or want to pass a title; the automatic event and yours are counted as one view.
+
+```ts
+router.afterEach((to) => Analytics.trackPageView(to.fullPath, to.meta.title as string))
 ```
 
-### Scroll Depth
+## API
 
-```json
-{ "event": "scroll_depth", "depth": 75, "url": "/blog/article" }
-```
+| | |
+|---|---|
+| `init(config)` | Starts. Everything called earlier is ignored, except `setContext`, `disable` and `enable`. |
+| `track(event, props?)` | Custom event |
+| `trackPageView(url, title?)` | Page view by hand |
+| `setContext(props)` | Goes with every following event, for example `{ plan: 'pro' }` |
+| `flush()` | Sends now |
+| `disable()` / `enable()` | The visitor's choice. Kept in `localStorage`, holds for all tabs. `disable()` also deletes the session id and what waits. |
 
-## Custom Events
+More options for `init`:
 
-```typescript
-// Simple event
-Analytics.track('purchase', {
-  order_id: 'ORD-001',
-  amount: 99.99,
-  currency: 'USD',
-})
+| | Default | |
+|---|---|---|
+| `keepParams` | `[]` | Query parameters to keep, for example `['utm_source']` |
+| `cleanPath` | | Function for the path, for example `/orders/4711` → `/orders/:id`. If it throws, the path is sent as `/[hidden]`. |
+| `session` | `true` | |
+| `respectSignals` | `true` | Global Privacy Control and Do Not Track |
 
-// With user context (no PII — use anonymized IDs only)
-Analytics.identify('user-hash-abc123', {
-  plan: 'pro',
-  country: 'TH',
-})
-```
+`autoTrack` defaults to page views only. `createAnalytics()` gives you a second, separate instance.
 
-## Vue Router Integration
+## What the endpoint receives
 
-```typescript
-// main.ts
-router.afterEach((to) => {
-  Analytics.trackPageView(to.fullPath, to.meta.title as string)
-})
-```
-
-## React Router Integration
-
-```tsx
-// App.tsx
-const location = useLocation()
-useEffect(() => {
-  Analytics.trackPageView(location.pathname)
-}, [location])
-```
-
-## SDK API
-
-| Method | Description |
-|--------|-------------|
-| `Analytics.init(config)` | Initialize SDK |
-| `Analytics.track(event, props?)` | Track custom event |
-| `Analytics.trackPageView(url, title?)` | Manual page view |
-| `Analytics.identify(anonId, traits?)` | Set user context |
-| `Analytics.flush()` | Force send queued events |
-| `Analytics.disable()` | Opt-out (stops all tracking) |
-| `Analytics.enable()` | Re-enable after opt-out |
-
-## Backend Ingest Endpoint
-
-The SDK sends a POST request with this payload:
+A POST with JSON in the body. The content type is `text/plain`, because `application/json` would make the browser ask for permission first, and a closing page has no time for that.
 
 ```json
 {
   "app_id": "my-app",
-  "session_id": "sess_abc123",
-  "device_id": "dev_hash_xyz",
+  "batch_id": "2690423811-1174098316-3801265077-915044628",
+  "session_id": "1043887205-3382910046-77120953-2214600187",
+  "sent_at": "2026-04-11T10:00:05.000Z",
+  "dropped": 0,
   "events": [
     {
       "event": "page_view",
-      "url": "https://example.com/",
-      "timestamp": "2026-04-11T10:00:00Z",
-      "properties": {}
+      "url": "https://example.com/products",
+      "timestamp": "2026-04-11T10:00:00.000Z",
+      "properties": { "referrer": "https://google.com", "title": "Products" }
     }
   ]
 }
 ```
 
-## Backend Storage Schema
+- No answer, 408, 425, 429 and 5xx: the batch is sent again with the same `batch_id`, after a pause that doubles up to 5 minutes, or after `Retry-After`. Store a `batch_id` once.
+- Any other 4xx: the batch is thrown away.
+- `dropped` tells you how many events were lost in the page since the last batch: refused ones, and the oldest when more than 1,000 wait.
+- `sent_at` comes from the same clock as the timestamps, so you can correct a wrong clock.
 
-```sql
-CREATE TABLE analytics_events (
-    id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    app_id      VARCHAR(50)   NOT NULL,
-    session_id  VARCHAR(100)  NOT NULL,
-    device_id   VARCHAR(100),
-    event       VARCHAR(100)  NOT NULL,
-    url         VARCHAR(2000),
-    properties  JSON,
-    occurred_at DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_app_event (app_id, event),
-    INDEX idx_session (session_id),
-    INDEX idx_occurred_at (occurred_at)
-) ENGINE=InnoDB;
+`collector/` does all this in one file with Node's built-in SQLite, and cleans the data a second time, because anybody can send to a public address. It writes down neither IP address nor user agent. It has no rate limit and no login: treat it as a starting point, not as a finished service.
+
+## Limits
+
+- The filters find patterns, not meaning. `track('signup', { name: 'Ann' })` is sent as it is, and so is a name in a page title or a path. There is no `identify()`, because an id of a person, even a hashed one, is personal data; do not rebuild it with `setContext`.
+- Without `identify()` and without a fingerprint you can count visits, not people. A visitor who comes back tomorrow is a new one.
+- Whether you need consent for the session id in `sessionStorage` depends on the law where your visitors are. This README cannot answer that; `session: false` avoids the question.
+- Waiting events live in memory. If the tab is closed while the visitor is offline, they are gone.
+- When a page is left, browsers accept 64 KiB in total. What does not fit is lost, unless the page comes back.
+- Browsers without `fetch` `keepalive` (Firefox before 133) can lose the last events of a page.
+
+## Tests
+
+```bash
+npm test              # Node's test runner, jsdom and a stopped clock; the collector over real HTTP
+npm run test:chrome   # the example in an installed Chrome: cookies, page leave, offline, back/forward cache
 ```
 
-## Related Projects
-
-- [vue3-admin-kit](https://github.com/kasidit-wansudon/vue3-admin-kit)
-- [react-dashboard-kit](https://github.com/kasidit-wansudon/react-dashboard-kit)
+Pages loaded in advance are only tested in jsdom. Safari and Firefox are not tested.
 
 ## License
 
-MIT
+[MIT](LICENSE)

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+*.db
+*.log
 .env
 .env.local
-*.log
+!package-lock.json
