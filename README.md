@@ -148,7 +148,7 @@ npm test              # Node's test runner, jsdom and a stopped clock; the colle
 npm run test:chrome   # the example in an installed Chrome: cookies, page leave, offline, back/forward cache
 ```
 
-Pages loaded in advance are only tested in jsdom. Safari and Firefox are not tested.
+Pages loaded in advance are only tested in jsdom. The browser checks also passed by hand in the Firefox 162 and WebKit 27.2 that come with Playwright, except for the back/forward cache, which those builds do not use. Safari itself and phones have not been tested.
 
 ## License
 
