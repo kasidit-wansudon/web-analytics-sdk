@@ -145,10 +145,10 @@ A POST with JSON in the body. The content type is `text/plain`, because `applica
 
 ```bash
 npm test              # Node's test runner, jsdom and a stopped clock; the collector over real HTTP
-npm run test:chrome   # the example in an installed Chrome: cookies, page leave, offline, back/forward cache
+npm run test:chrome   # the example in Chrome or Chromium (CHROME_PATH=/path/to/chrome names one): cookies, page leave, offline, back/forward cache
 ```
 
-Pages loaded in advance are only tested in jsdom. The browser checks also passed by hand in the Firefox 162 and WebKit 27.2 that come with Playwright, except for the back/forward cache, which those builds do not use. Safari itself and phones have not been tested.
+Pages loaded in advance are only tested in jsdom. The browser checks also passed by hand in the Firefox 162 and WebKit 27.2 that come with Playwright, except for the back/forward cache, which those builds do not use. Playwright's `chrome-headless-shell` has none either, and `test:chrome` then says that it did not check it. Safari itself and phones have not been tested.
 
 ## License
 
